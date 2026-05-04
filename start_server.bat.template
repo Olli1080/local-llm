@@ -1,0 +1,14 @@
+@echo off
+title Qwen3.6 27B Engine
+echo Starting llama.cpp server...
+
+cd /d "{{EXE_DIR}}"
+"{{EXE_NAME}}" ^
+  -m "{{MODEL_PATH}}" ^
+  -ngl 99 ^
+  -fa on ^
+  -c 65536 ^
+  -b 16384 -ub 1024 ^
+  --port 8085
+
+pause

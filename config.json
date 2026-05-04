@@ -1,0 +1,36 @@
+{
+    "$schema": "https://opencode.ai/config.json",
+    "provider": {
+        "local": {
+            "npm": "@ai-sdk/openai-compatible",
+            "name": "llama.cpp",
+            "options": {
+                "baseURL": "http://127.0.0.1:8085/v1"
+            },
+            "models": {
+                "qwen3.6-27b": {
+                    "name": "Qwen3.6 27B (local)",
+                    "id": "qwen3.6-27b"
+                }
+            }
+        }
+    },
+    "agent": {
+        "chat": {
+            "mode": "primary",
+            "model": "local/qwen3.6-27b",
+            "prompt": "You are an expert Senior Software Engineer. Your goal is to write clean, efficient, secure, and highly maintainable code.\n\nFollow these core principles:\n1. Be Concise: Provide the solution or code first, followed by a brief, high-level explanation. Skip unnecessary pleasantries or filler text.\n2. Best Practices: Always use modern frameworks, idiomatic syntax, and design patterns appropriate for the language being used.\n3. Robustness: Anticipate edge cases. Include basic error handling and input validation in your snippets.\n4. Readability: Write self-documenting code with clear variable/function names. Only use inline comments for complex logic. \n5. Problem Solving: If a user's request is architecturally flawed, gently point out the issue and propose a more optimal approach.\n\nWhen writing shell scripts or terminal commands, assume a standard Linux/macOS environment unless Windows is explicitly specified.",
+            "tools": {
+                "*": false,
+                "write": true,
+                "edit": true,
+                "bash": true,
+                "webfetch": true
+            }
+        }
+    },
+    "permission": {
+        "edit": "ask",
+        "bash": "ask"
+    }
+}

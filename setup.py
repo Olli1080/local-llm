@@ -7,8 +7,9 @@ import subprocess
 from pathlib import Path
 
 # --- Configuration ---
-MODEL_URL = "https://huggingface.co/unsloth/Qwen3-Coder-Next-GGUF/resolve/main/Qwen3-Coder-Next-Q4_K_M.gguf"
-MODEL_FILENAME = "Qwen3-Coder-Next-Q4_K_M.gguf"
+# Note: Ensure this URL points to the actual repository where your Qwen3.6-27B GGUF is hosted.
+MODEL_URL = "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-Q4_K_M.gguf"
+MODEL_FILENAME = "Qwen3.6-27B-Q4_K_M.gguf"
 
 BASE_DIR = Path.home() / "QwenTurboQuant_CPP"
 MODEL_DIR = BASE_DIR / "models"
@@ -21,7 +22,6 @@ def print_status(msg):
 def get_latest_llama_urls():
     """Dynamically fetches the latest official llama.cpp Windows CUDA build and DLL URLs."""
     print("    -> Querying GitHub API for the latest llama.cpp release...")
-    # Updated to the new official organization: ggml-org
     api_url = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
     
     llama_url = None
@@ -34,7 +34,7 @@ def get_latest_llama_urls():
             for asset in release_info.get("assets", []):
                 name = asset["name"]
                 
-                # 1. Catch the main executable zip (adapts to cuda-12.4, cuda-13.1, etc.)
+                # 1. Catch the main executable zip
                 if name.startswith("llama-") and "-bin-win-cuda" in name and name.endswith(".zip"):
                     llama_url = asset["browser_download_url"]
                 
@@ -89,7 +89,6 @@ def download_and_extract_llama():
         print("    -> Could not find a valid llama.cpp release URL. Please download manually from https://github.com/ggml-org/llama.cpp/releases")
         return
 
-    # We need both the main exe zip AND the runtime DLL zip
     urls_to_download = [llama_url]
     if cudart_url:
         urls_to_download.append(cudart_url)
@@ -111,26 +110,39 @@ def download_and_extract_llama():
             except Exception as e:
                 print(f"    -> Error extracting zip file: {e}")
 
+def deep_merge(source, destination):
+    """Recursively merges source dict into destination dict."""
+    for key, value in source.items():
+        if isinstance(value, dict):
+            node = destination.setdefault(key, {})
+            deep_merge(value, node)
+        else:
+            destination[key] = value
+    return destination
+
 def configure_opencode():
     print_status("Configuring OpenCode AI...")
     config_path = OPENCODE_CONFIG_DIR / "config.json"
+    local_config_file = Path(__file__).parent / "config.json"
     
-    config_data = {
-      "provider": {
-        "local-llama-cpp": {
-          "npm": "@ai-sdk/openai-compatible",
-          "options": {
-            "baseURL": "http://127.0.0.1:8080/v1",
-            "apiKey": "no-key-required"
-          },
-          "models": {
-            "qwen-code-next": { "name": "Qwen3 Coder Next (80B MoE)" }
-          }
-        }
-      },
-      "model": "local-llama-cpp/qwen-code-next"
-    }
+    if not local_config_file.exists():
+        print(f"    -> ERROR: {local_config_file} not found!")
+        return
+
+    with open(local_config_file, "r", encoding="utf-8") as f:
+        new_config_data = json.load(f)
     
+    config_data = new_config_data
+    if config_path.exists():
+        try:
+            with open(config_path, "r", encoding="utf-8") as f:
+                existing_config = json.load(f)
+            # Merge new data into existing config
+            config_data = deep_merge(new_config_data, existing_config)
+            print("    -> Merged with existing configuration.")
+        except Exception as e:
+            print(f"    -> Could not parse existing config, using new: {e}")
+
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(config_data, f, indent=2)
     print(f"    -> Config written to {config_path}")
@@ -138,7 +150,12 @@ def configure_opencode():
 def create_launcher():
     print_status("Creating launch script (start_server.bat)...")
     launcher_path = BASE_DIR / "start_server.bat"
+    template_path = Path(__file__).parent / "start_server.bat.template"
     
+    if not template_path.exists():
+        print(f"    -> ERROR: {template_path} not found!")
+        return
+
     llama_exe_path = None
     for path in BIN_DIR.rglob("llama-server.exe"):
         llama_exe_path = path
@@ -148,33 +165,24 @@ def create_launcher():
         print("    -> ERROR: Could not find llama-server.exe after extraction!")
         return
 
-    exe_dir = llama_exe_path.parent
-    
-    bat_content = f"""@echo off
-title Qwen Code Next - MoE Optimized Engine
-echo Starting llama.cpp server with CPU-Pinned Experts...
+    with open(template_path, "r", encoding="utf-8") as f:
+        template_content = f.read()
 
-cd /d "{exe_dir}"
-"{llama_exe_path.name}" ^
-  -m "{MODEL_DIR}\\{MODEL_FILENAME}" ^
-  -ngl 99 ^
-  -c 32768 ^
-  -b 16384 -ub 1024 ^
-  -ot "\\.([0-1][2-9]|[2-9][0-9]|[0-9][0-9][0-9])\\.ffn_(up|down|gate)_exps.=CPU" ^
-  --port 8080
+    # Inject paths into template
+    bat_content = template_content.replace("{{EXE_DIR}}", str(llama_exe_path.parent))
+    bat_content = bat_content.replace("{{EXE_NAME}}", llama_exe_path.name)
+    bat_content = bat_content.replace("{{MODEL_PATH}}", str(MODEL_DIR / MODEL_FILENAME))
 
-pause
-"""
     with open(launcher_path, "w", encoding="utf-8") as f:
         f.write(bat_content)
     print(f"    -> Launcher created at {launcher_path}")
 
 def main():
-    print("🚀 Initializing Qwen3 Coder Next MoE + llama.cpp + OpenCode AI setup script...")
+    print("🚀 Initializing Qwen3.6-27B + llama.cpp + OpenCode AI setup script...")
     setup_directories()
     install_opencode()
     
-    print_status("Fetching Qwen3 Coder Next Model...")
+    print_status("Fetching Qwen3.6-27B Model...")
     download_file(MODEL_URL, MODEL_DIR / MODEL_FILENAME)
     download_and_extract_llama()
     
