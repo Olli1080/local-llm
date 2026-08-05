@@ -8,8 +8,8 @@ from pathlib import Path
 
 # --- Configuration ---
 # Note: Ensure this URL points to the actual repository where your Qwen3.6-27B GGUF is hosted.
-MODEL_URL = "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-Q4_K_M.gguf"
-MODEL_FILENAME = "Qwen3.6-27B-Q4_K_M.gguf"
+MODEL_URL = "https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF/resolve/main/Qwen3.6-27B-UD-Q4_K_XL.gguf"
+MODEL_FILENAME = "Qwen3.6-27B-UD-Q4_K_XL.gguf"
 
 BASE_DIR = Path.home() / "QwenTurboQuant_CPP"
 MODEL_DIR = BASE_DIR / "models"
@@ -183,11 +183,11 @@ def main():
     install_opencode()
     
     print_status("Fetching Qwen3.6-27B Model...")
-    download_file(MODEL_URL, MODEL_DIR / MODEL_FILENAME)
+    #download_file(MODEL_URL, MODEL_DIR / MODEL_FILENAME)
     download_and_extract_llama()
     
-    configure_opencode()
-    create_launcher()
+    #configure_opencode()
+    #create_launcher()
     
     print_status("Setup Complete!")
     print("-" * 60)
