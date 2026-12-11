@@ -8,7 +8,7 @@ import json
 LLAMA_SERVER_URL = "http://127.0.0.1:8085/v1/chat/completions"
 
 # Context target parameters (Approx 4 chars per token)
-TARGET_TOKENS = 120_000 - 2_000
+TARGET_TOKENS = 200_000 - 2_000
 CHARS_PER_TOKEN = 7.4
 TARGET_CHAR_COUNT = int(TARGET_TOKENS * CHARS_PER_TOKEN)
 
@@ -78,7 +78,7 @@ def run_niah_test():
 
     print("\n" + "="*50)
     print(f"Sending request to llama-server at {LLAMA_SERVER_URL}")
-    print("Ingesting prompt... (Prefill time will take several seconds for 120k context)")
+    print("Ingesting prompt... (Prefill time will take several seconds for 200k context)")
     print("="*50 + "\n")
 
     start_time = time.time()
@@ -116,7 +116,7 @@ def run_niah_test():
             
             # Accuracy evaluation
             if SECRET_PASSKEY in answer:
-                print("PASSED: Needle accurately retrieved at 120k context!")
+                print("PASSED: Needle accurately retrieved at 200k context!")
             else:
                 print("FAILED: Model missed the needle or hallucinated.")
                 print(f"Expected to find: {SECRET_PASSKEY}")

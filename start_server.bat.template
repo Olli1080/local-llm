@@ -11,14 +11,14 @@ cd /d "{{EXE_DIR}}"
   --load-mode mmap ^
   --lazy-mode on ^
   -ot per_layer_token_embd=CPU ^
-  -c 120000 ^
+  -c 200000 ^
   -b 4096 -ub 512 ^
   -np 1 ^
   --reasoning-preserve ^
   --spec-type draft-mtp ^
   --spec-draft-n-max 2 ^
-  --cache-type-k q8_0 ^
-  --cache-type-v q8_0 ^
+  --cache-type-k q4_0 ^
+  --cache-type-v q4_0 ^
   --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 ^
   --host {{HOST}} ^
   --port 8085

@@ -10,7 +10,11 @@
             "models": {
                 "qwen4-35b-a3b": {
                     "name": "Qwen4 35B-A3B (local)",
-                    "id": "qwen4-35b-a3b"
+                    "id": "qwen4-35b-a3b",
+                    "limit": {
+                        "context": 200000,
+                        "output": 32000
+                    }
                 }
             }
         }
