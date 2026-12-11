@@ -1,18 +1,24 @@
-import os
+import re
 import sys
 import json
+import time
+import shutil
+import tempfile
+import argparse
 import urllib.request
 import zipfile
 import subprocess
 from pathlib import Path
 
 # --- Configuration ---
-# Note: Ensure this URL points to the actual repository where your Qwen3.6-27B GGUF is hosted.
-MODEL_URL = "https://huggingface.co/unsloth/Qwen3.6-27B-MTP-GGUF/resolve/main/Qwen3.6-27B-UD-Q4_K_XL.gguf"
-MODEL_FILENAME = "Qwen3.6-27B-UD-Q4_K_XL.gguf"
+# llama-server downloads the model itself on first start (-hf), into the Hugging Face cache.
+HF_MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+
+# Oldest llama.cpp build known to load the Qwen4 architecture ("qwen4exp").
+MIN_LLAMA_BUILD = 12973
+CUDA_VERSION = "13.5"
 
 BASE_DIR = Path.home() / "QwenTurboQuant_CPP"
-MODEL_DIR = BASE_DIR / "models"
 BIN_DIR = BASE_DIR / "bin"
 OPENCODE_CONFIG_DIR = Path.home() / ".config" / "opencode"
 
@@ -20,95 +26,122 @@ def print_status(msg):
     print(f"\n[+] {msg}")
 
 def get_latest_llama_urls():
-    """Dynamically fetches the latest official llama.cpp Windows CUDA build and DLL URLs."""
-    print("    -> Querying GitHub API for the latest llama.cpp release...")
-    api_url = "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-    
-    llama_url = None
-    cudart_url = None
-    
+    """Returns the download URLs of the newest llama.cpp Windows x64 CUDA build and its DLLs.
+
+    The nightly builds are marked as pre-releases, so /releases/latest does not list them.
+    """
+    print("    -> Querying GitHub API for the newest llama.cpp build...")
+    api_url = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
+    suffix = f"-bin-win-cuda-{CUDA_VERSION}-x64.zip"
+
     try:
         req = urllib.request.Request(api_url, headers={'User-Agent': 'Python-urllib'})
         with urllib.request.urlopen(req) as response:
-            release_info = json.loads(response.read().decode())
-            for asset in release_info.get("assets", []):
-                name = asset["name"]
-                
-                # 1. Catch the main executable zip
-                if name.startswith("llama-") and "-bin-win-cuda" in name and name.endswith(".zip"):
-                    llama_url = asset["browser_download_url"]
-                
-                # 2. Catch the necessary CUDA runtime DLLs zip
-                if name.startswith("cudart-") and "-win-cuda" in name and name.endswith(".zip"):
-                    cudart_url = asset["browser_download_url"]
-                    
+            releases = json.loads(response.read().decode())
     except Exception as e:
         print(f"    -> API Error: {e} (If this is a 403, you hit the GitHub rate limit. Wait an hour.)")
-        
-    return llama_url, cudart_url
+        return []
+
+    for release in releases:
+        assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
+        llama_name = f"llama-{release['tag_name']}{suffix}"
+        cudart_name = f"cudart-llama{suffix}"
+        if llama_name in assets and cudart_name in assets:
+            return [assets[llama_name], assets[cudart_name]]
+    return []
 
 def download_file(url, dest_path):
+    """Streams url to dest_path. A partial download never ends up under the final name."""
     if dest_path.exists():
         print(f"    -> {dest_path.name} already exists. Skipping download.")
-        return
+        return True
     print(f"    -> Downloading {dest_path.name}... (This might take a while)")
+    part_path = dest_path.with_name(dest_path.name + ".part")
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'Python-urllib'})
-        with urllib.request.urlopen(req) as response, open(dest_path, 'wb') as out_file:
-            out_file.write(response.read())
+        with urllib.request.urlopen(req) as response, open(part_path, 'wb') as out_file:
+            shutil.copyfileobj(response, out_file, length=1024 * 1024)
+        part_path.replace(dest_path)
         print("    -> Download complete!")
+        return True
     except Exception as e:
         print(f"    -> Error downloading file: {e}")
+        return False
 
 def setup_directories():
     print_status("Creating directory structure...")
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     OPENCODE_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     print(f"    -> Base directory: {BASE_DIR}")
 
 def install_opencode():
     print_status("Installing OpenCode AI...")
+    if shutil.which("opencode"):
+        print("    -> opencode is already installed. Skipping.")
+        return
     try:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "opencode-ai"])
         print("    -> OpenCode AI installed successfully!")
     except subprocess.CalledProcessError as e:
         print(f"    -> Failed to install OpenCode AI: {e}")
 
+def find_llama_server():
+    return next(BIN_DIR.rglob("llama-server.exe"), None)
+
+def get_llama_build(exe_path):
+    """Returns the build number of a llama-server binary, or 0 if it cannot be determined."""
+    try:
+        result = subprocess.run([str(exe_path), "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+    output = result.stdout + result.stderr
+    # Newer builds print "(build 12973, ...)", older ones "version: 10233 (...)".
+    match = re.search(r"\bbuild (\d+)", output) or re.search(r"version: (\d+) \(", output)
+    return int(match.group(1)) if match else 0
+
 def download_and_extract_llama():
     print_status("Setting up llama.cpp server...")
-    
-    existing_exe = list(BIN_DIR.rglob("llama-server.exe"))
-    if existing_exe:
-        print("    -> llama-server.exe already exists. Skipping download.")
-        return
 
-    llama_url, cudart_url = get_latest_llama_urls()
-    
-    if not llama_url:
+    existing_exe = find_llama_server()
+    old_build = get_llama_build(existing_exe) if existing_exe else 0
+    if old_build >= MIN_LLAMA_BUILD:
+        print(f"    -> llama-server build {old_build} is new enough. Skipping download.")
+        return True
+
+    urls = get_latest_llama_urls()
+    if not urls:
         print("    -> Could not find a valid llama.cpp release URL. Please download manually from https://github.com/ggml-org/llama.cpp/releases")
-        return
+        return False
 
-    urls_to_download = [llama_url]
-    if cudart_url:
-        urls_to_download.append(cudart_url)
-        print("    -> Found separated CUDA Runtime DLLs. Fetching both...")
+    # Extract next to the current install and swap only once everything is there.
+    staging_dir = Path(tempfile.mkdtemp(prefix="bin_new_", dir=BASE_DIR))
+    for url in urls:
+        zip_path = BASE_DIR / url.split('/')[-1]
+        # The cudart archive has the same name in every release, so never reuse an old one.
+        zip_path.unlink(missing_ok=True)
+        if not download_file(url, zip_path):
+            return False
+        print(f"    -> Extracting {zip_path.name}...")
+        try:
+            with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+                zip_ref.extractall(staging_dir)
+            zip_path.unlink()
+        except Exception as e:
+            print(f"    -> Error extracting zip file: {e}")
+            return False
 
-    for url in urls_to_download:
-        zip_name = url.split('/')[-1]
-        zip_path = BASE_DIR / zip_name
-
-        download_file(url, zip_path)
-
-        if zip_path.exists():
-            print(f"    -> Extracting {zip_path.name} to bin directory...")
-            try:
-                with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                    zip_ref.extractall(BIN_DIR)
-                print(f"    -> Extracted {zip_name}!")
-                zip_path.unlink()
-            except Exception as e:
-                print(f"    -> Error extracting zip file: {e}")
+    try:
+        if any(BIN_DIR.iterdir()):
+            backup_dir = BASE_DIR / f"bin_b{old_build}_{time.strftime('%Y%m%d-%H%M%S')}"
+            BIN_DIR.rename(backup_dir)
+            print(f"    -> Previous install kept at {backup_dir}")
+        else:
+            BIN_DIR.rmdir()
+        staging_dir.rename(BIN_DIR)
+    except OSError as e:
+        print(f"    -> Could not replace {BIN_DIR} (is llama-server still running?): {e}")
+        return False
+    return True
 
 def deep_merge(source, destination):
     """Recursively merges source dict into destination dict."""
@@ -122,7 +155,10 @@ def deep_merge(source, destination):
 
 def configure_opencode():
     print_status("Configuring OpenCode AI...")
-    config_path = OPENCODE_CONFIG_DIR / "config.json"
+    # OpenCode lets opencode.json override config.json, so write to it if it exists.
+    config_path = OPENCODE_CONFIG_DIR / "opencode.json"
+    if not config_path.exists():
+        config_path = OPENCODE_CONFIG_DIR / "config.json"
     local_config_file = Path(__file__).parent / "config.json"
     
     if not local_config_file.exists():
@@ -143,9 +179,16 @@ def configure_opencode():
         except Exception as e:
             print(f"    -> Could not parse existing config, using new: {e}")
 
+    if config_path.exists():
+        backup_file(config_path)
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(config_data, f, indent=2)
     print(f"    -> Config written to {config_path}")
+
+def backup_file(path):
+    backup_path = path.with_name(f"{path.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+    shutil.copy2(path, backup_path)
+    print(f"    -> Backup written to {backup_path}")
 
 def create_launcher():
     print_status("Creating launch script (start_server.bat)...")
@@ -156,11 +199,7 @@ def create_launcher():
         print(f"    -> ERROR: {template_path} not found!")
         return
 
-    llama_exe_path = None
-    for path in BIN_DIR.rglob("llama-server.exe"):
-        llama_exe_path = path
-        break
-    
+    llama_exe_path = find_llama_server()
     if not llama_exe_path:
         print("    -> ERROR: Could not find llama-server.exe after extraction!")
         return
@@ -168,32 +207,49 @@ def create_launcher():
     with open(template_path, "r", encoding="utf-8") as f:
         template_content = f.read()
 
-    # Inject paths into template
+    # Keep a host the user has set by hand in the existing launcher (e.g. 0.0.0.0 for LAN access).
+    host = "127.0.0.1"
+    old_content = launcher_path.read_text(encoding="utf-8") if launcher_path.exists() else None
+    if old_content:
+        match = re.search(r"--host\s+([^\s^]+)", old_content)
+        if match:
+            host = match.group(1)
+
+    # Inject values into template
     bat_content = template_content.replace("{{EXE_DIR}}", str(llama_exe_path.parent))
     bat_content = bat_content.replace("{{EXE_NAME}}", llama_exe_path.name)
-    bat_content = bat_content.replace("{{MODEL_PATH}}", str(MODEL_DIR / MODEL_FILENAME))
+    bat_content = bat_content.replace("{{HF_MODEL}}", HF_MODEL)
+    bat_content = bat_content.replace("{{HOST}}", host)
 
+    if old_content is not None and old_content != bat_content:
+        backup_file(launcher_path)
     with open(launcher_path, "w", encoding="utf-8") as f:
         f.write(bat_content)
-    print(f"    -> Launcher created at {launcher_path}")
+    print(f"    -> Launcher created at {launcher_path} (host {host})")
 
 def main():
-    print("🚀 Initializing Qwen3.6-27B + llama.cpp + OpenCode AI setup script...")
+    parser = argparse.ArgumentParser(description="Set up Qwen4-35B-A3B with llama.cpp and OpenCode.")
+    parser.add_argument("--configure-opencode", action="store_true",
+                        help="merge config.json into the global OpenCode config")
+    args = parser.parse_args()
+
+    print("Initializing Qwen4-35B-A3B + llama.cpp + OpenCode AI setup script...")
     setup_directories()
     install_opencode()
-    
-    print_status("Fetching Qwen3.6-27B Model...")
-    #download_file(MODEL_URL, MODEL_DIR / MODEL_FILENAME)
-    download_and_extract_llama()
-    
-    #configure_opencode()
-    #create_launcher()
-    
+
+    if not download_and_extract_llama():
+        sys.exit(1)
+
+    if args.configure_opencode:
+        configure_opencode()
+    create_launcher()
+
     print_status("Setup Complete!")
     print("-" * 60)
     print("IMPORTANT NEXT STEPS:")
     print(f"1. Run {BASE_DIR}\\start_server.bat to boot the local AI model.")
-    print("2. Open a new terminal and type 'opencode-ai' to start coding.")
+    print("   The first start downloads the model (~32 GB).")
+    print("2. Open a new terminal and type 'opencode' to start coding.")
     print("-" * 60)
 
 if __name__ == "__main__":

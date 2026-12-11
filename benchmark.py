@@ -60,7 +60,7 @@ def run_niah_test():
     context = generate_haystack(TARGET_CHAR_COUNT, NEEDLE_TEXT, NEEDLE_DEPTH_PCT)
     
     prompt_payload = {
-        "model": "qwen3.6-27b",
+        "model": "qwen4-35b-a3b",
         "messages": [
             {
                 "role": "system",
