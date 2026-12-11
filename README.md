@@ -1,6 +1,6 @@
 # Qwen-Code-Next
 
-A streamlined setup for running Qwen4-35B-A3B locally using `llama.cpp` and integrating it with `OpenCode AI`.
+A streamlined setup for running Qwen4-35B-A3B locally using `llama.cpp` and integrating it with `OpenCode` 2.
 
 ## Features
 
@@ -14,7 +14,7 @@ A streamlined setup for running Qwen4-35B-A3B locally using `llama.cpp` and inte
 - Windows with an NVIDIA GPU with 24 GB VRAM and a driver that supports CUDA 13.
 - About 35 GB of free disk space.
 - Python 3.8+ installed and in your PATH.
-- `pip` for installing dependencies.
+- Node.js with `npm`, for installing OpenCode.
 
 ## Quick Start
 
@@ -25,7 +25,7 @@ A streamlined setup for running Qwen4-35B-A3B locally using `llama.cpp` and inte
    This will:
    - Create a workspace at `%USERPROFILE%\QwenTurboQuant_CPP`.
    - Download the `llama.cpp` server (an older install is kept as `bin_b<build>_<date>`).
-   - Install `opencode-ai` if `opencode` is not on the PATH.
+   - Install OpenCode 2 (`@opencode/cli`) if `opencode` is not on the PATH.
    - Generate `start_server.bat` (an existing one is backed up, its `--host` value is kept).
 
    To also merge `config.json` into your global OpenCode config:
@@ -54,7 +54,7 @@ A streamlined setup for running Qwen4-35B-A3B locally using `llama.cpp` and inte
 
 ## Configuration Details
 
-The setup script performs a **deep merge** of the local `config.json` into your global OpenCode config (`~/.config/opencode/opencode.json` if it exists, otherwise `config.json`). This ensures that the `local` provider and the `qwen4-35b-a3b` model are added. Your other providers stay; settings that `config.json` also defines (the default `model` and `permission`) are overwritten, with a backup of the previous file.
+The setup script performs a **deep merge** of the local `config.json` into your global OpenCode config (`~/.config/opencode/opencode.json`). This ensures that the `local` provider and the `qwen4-35b-a3b` model are added. Your other providers stay; settings that `config.json` also defines (the default `model`, `permissions` and the `local` provider) are overwritten, with a backup of the previous file.
 
 ## Model Settings
 

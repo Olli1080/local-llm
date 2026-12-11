@@ -75,15 +75,27 @@ def setup_directories():
     print(f"    -> Base directory: {BASE_DIR}")
 
 def install_opencode():
-    print_status("Installing OpenCode AI...")
-    if shutil.which("opencode"):
-        print("    -> opencode is already installed. Skipping.")
+    print_status("Installing OpenCode 2...")
+    existing = shutil.which("opencode")
+    if existing:
+        result = subprocess.run([existing, "--version"], capture_output=True, text=True)
+        version = re.search(r"(\d+)\.\d+\.\d+", result.stdout + result.stderr)
+        if version and int(version.group(1)) >= 2:
+            print("    -> OpenCode 2 is already installed. Skipping.")
+        else:
+            print("    -> An older or broken opencode is installed. Remove it, then run this script again:")
+            print("       npm uninstall -g opencode-ai")
+        return
+    npm = shutil.which("npm")
+    if not npm:
+        print("    -> npm not found. Install Node.js, then run this script again.")
         return
     try:
-        subprocess.check_call([sys.executable, "-m", "pip", "install", "opencode-ai"])
-        print("    -> OpenCode AI installed successfully!")
+        # npm blocks install scripts by default; OpenCode needs its own to place the binary.
+        subprocess.check_call([npm, "install", "-g", "--allow-scripts=@opencode/cli", "@opencode/cli"])
+        print("    -> OpenCode installed successfully!")
     except subprocess.CalledProcessError as e:
-        print(f"    -> Failed to install OpenCode AI: {e}")
+        print(f"    -> Failed to install OpenCode: {e}")
 
 def find_llama_server():
     return next(BIN_DIR.rglob("llama-server.exe"), None)
@@ -153,12 +165,18 @@ def deep_merge(source, destination):
             destination[key] = value
     return destination
 
+def drop_v1_settings(config):
+    """Removes OpenCode 1 keys that config.json replaces with their OpenCode 2 names."""
+    config.pop("permission", None)
+    providers = config.get("provider", {})
+    providers.pop("local", None)
+    if not providers:
+        config.pop("provider", None)
+
 def configure_opencode():
     print_status("Configuring OpenCode AI...")
-    # OpenCode lets opencode.json override config.json, so write to it if it exists.
+    # OpenCode 2 reads opencode.json only.
     config_path = OPENCODE_CONFIG_DIR / "opencode.json"
-    if not config_path.exists():
-        config_path = OPENCODE_CONFIG_DIR / "config.json"
     local_config_file = Path(__file__).parent / "config.json"
     
     if not local_config_file.exists():
@@ -173,6 +191,7 @@ def configure_opencode():
         try:
             with open(config_path, "r", encoding="utf-8") as f:
                 existing_config = json.load(f)
+            drop_v1_settings(existing_config)
             # Merge new data into existing config
             config_data = deep_merge(new_config_data, existing_config)
             print("    -> Merged with existing configuration.")
